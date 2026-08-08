@@ -307,6 +307,18 @@ const SPECIALS={
     fx:(p,t)=>{ if(t>=8&&t<30&&t%3===0) addFx('spark',p.x+p.facing*16,p.y,p.z+40,{c:p.accent,s:0.7}); }}
 };
 
+/* ───────── 組み技（掴んでからの打撃と投げ） ───────── */
+const GRABHITS=[
+  {name:'膝蹴り', sup:7, act:3, rec:13, dmg:20, pose:'knee'},
+  {name:'頭突き', sup:9, act:3, rec:18, dmg:31, pose:'headbutt'}
+];
+const GRAB={
+  range:31, depth:19,        // 掴める間合い
+  hold:150, holdBoss:46,     // 逃げられるまでの時間
+  bossCool:180,              // ボスを掴み直せるまで
+  throwDmg:34, crashDmg:24, selfCrash:12
+};
+
 /* ───────── 落ちているアイテム ───────── */
 const ITEMS={
   meat:{kind:'heal', name:'焼き肉',   heal:0.42, score:250},
@@ -421,7 +433,7 @@ const STAGES=[
       {x:1450, q:['runner','runner','thug','knifer','thug'], max:3},
       {x:2280, q:['brute','thug','thug','runner','knifer'], max:3}
     ],
-    items:[{x:330,t:'katana'},{x:1180,t:'rice'},{x:1360,t:'bomb'},
+    items:[{x:340,t:'rice'},{x:1180,t:'katana'},{x:1360,t:'bomb'},
            {x:2060,t:'meat'},{x:2210,t:'poop'},{x:2690,t:'meat'}]},
   { no:2, name:'夕暮れの埠頭', sub:'THE DOCKS', theme:'port', len:3100, boss:'shinobi',
     gates:[
@@ -460,7 +472,8 @@ function mkEnt(o){
     hp:10, maxhp:10, state:'idle', animT:0, atk:null, atkT:0, hitSet:null,
     hurtT:0, downT:0, inv:0, size:1, color:'#fff', accent:'#fff', rad:13,
     flash:0, fade:1, aiT:0, side:1, deco:'none', armor:false, dying:false,
-    hpShow:10, sp:null, spT:0, spHit:0, stunT:0, burnT:0
+    hpShow:10, sp:null, spT:0, spHit:0, stunT:0, burnT:0,
+    grabImm:0, grabCool:0, spinA:0
   }, o);
 }
 
@@ -472,6 +485,7 @@ function newPlayer(c){
   p.c=c; p.meter=0; p.comboIdx=0; p.queued=false; p.airUsed=false;
   p.tapT=0; p.tapDir=0; p.running=false;
   p.weapon=null; p.wcombo=null; p.flameT=0;
+  p.grabbed=null; p.grabT=0; p.gCount=0; p.gAtk=null; p.gAtkT=0; p.grabCool=0;
   return p;
 }
 
@@ -496,6 +510,7 @@ function loadStage(i){
   player.facing=1; player.running=false; player.comboIdx=0; player.airUsed=false;
   player.hp=player.maxhp; player.hpShow=player.maxhp;
   player.weapon=null; player.wcombo=null;
+  player.grabbed=null; player.gAtk=null; player.grabT=0; player.gCount=0; player.grabCool=0;
   (stage.items||[]).forEach(it=>spawnItem(it.t, it.x, rnd(F_TOP+46, F_BOT-30)));
   comboCnt=0; goArrowT=0;
 }
@@ -665,6 +680,7 @@ function doHit(a,t,atk){
 
   const dir=a.facing;
   const knocked = atk.down || t.hp<=0 || (!t.armor && atk.launch>0);
+  if(t.isPlayer && t.grabbed) endGrab(t);   // 掴んでいる最中に殴られたら手を放す
   const armored = t.armor && !atk.down && !atk.heavy && t.hp>0;
 
   if(a.isPlayer){
@@ -869,6 +885,8 @@ function updPlayer(p){
     if(p.hurtT<=0) p.state='idle';
     physZ(p); clampPos(p); return;
   }
+  if(p.grabCool>0) p.grabCool--;
+  if(p.state==='grab'){ grabTick(p); return; }
   if(p.state==='flame'){ flameTick(p); return; }
   if(p.state==='special'){ specialTick(p); return; }
   if(p.state==='attack'){
@@ -928,6 +946,18 @@ function updPlayer(p){
     p.state='jump';
   }
 
+  // 敵に歩いて近づくと組み付く（素手のときだけ）
+  if(grounded && !p.weapon && !p.running && p.grabCool<=0 && (ax||ay)){
+    for(const e of ents){
+      if(!canGrab(e)) continue;
+      const dx=e.x-p.x;
+      if(Math.abs(dx)<GRAB.range && Math.abs(e.y-p.y)<GRAB.depth &&
+         (ax===0 || Math.sign(dx)===ax)){
+        startGrab(p,e); return;
+      }
+    }
+  }
+
   if(hit('sp') && p.meter>=SPECIALS[c.sp].cost && grounded){ startSpecial(p); return; }
   const w = p.weapon && WEAPONS[p.weapon.type];
   // 火炎放射器は「押している間ずっと」。のけぞらされた後も押しっぱなしで再開できる
@@ -972,6 +1002,172 @@ function flameTick(p){
   physZ(p); clampPos(p);
 }
 
+/* ══════════════════════════════════════════════════════════════
+   組み技
+   ══════════════════════════════════════════════════════════════ */
+let grabHints=0, grabHintT=0;
+
+function canGrab(e){
+  if(!e || e.dying || e.grabImm>0) return false;
+  if(e.state==='down' || e.state==='thrown' || e.state==='grabbed') return false;
+  if(e.z>16) return false;
+  if(e.isBoss && (e.grabCool>0 || e.state==='attack')) return false;  // ボスは連続で掴めない
+  return true;
+}
+function startGrab(p,e){
+  p.state='grab'; p.grabbed=e; p.grabT=0; p.gCount=0; p.gAtk=null; p.gAtkT=0;
+  p.running=false;
+  p.facing = e.x<p.x ? -1 : 1;
+  e.state='grabbed'; e.atk=null; e.sp=null; e.stunT=0;
+  e.vx=0; e.vy=0; e.vz=0; e.z=0;
+  SFX.ui(); addFx('ring',e.x,e.y,0,{life:14,c:'#fff'});
+  if(grabHints<2){ grabHints++; grabHintT=160; }
+}
+function endGrab(p,push){
+  const e=p.grabbed;
+  if(e && e.state==='grabbed'){
+    e.state='idle'; e.grabImm=60; e.aiT=20;
+    if(e.isBoss) e.grabCool=GRAB.bossCool;
+    if(push) e.vx=p.facing*2;
+  }
+  p.grabbed=null; p.gAtk=null; p.grabT=0; p.gCount=0; p.grabCool=22;
+  if(p.state==='grab') p.state='idle';
+}
+function breakFree(p,e){
+  addFx('spark',e.x,e.y,e.z+50,{c:'#FFFFFF',s:0.85});
+  SFX.whiff();
+  e.state='idle'; e.grabImm=90; e.aiT=16;
+  if(e.isBoss) e.grabCool=GRAB.bossCool;
+  p.grabbed=null; p.gAtk=null; p.grabT=0; p.gCount=0; p.grabCool=40;
+  p.state='hurt'; p.hurtT=10; p.vx=-p.facing*2.4;   // 振りほどかれてよろける
+}
+// 掴んだまま与えるダメージ（のけぞらせずに削る）
+function grabDamage(p,e,dmg,heavy){
+  e.hp-=dmg; e.flash=8;
+  addDmg(e.x,e.y,e.z+56,dmg,'#FFE27A');
+  addFx('spark',e.x,e.y,e.z+46,{c:'#FFD166',s:heavy?1.4:1.05});
+  hitstop=Math.max(hitstop, heavy?8:6);
+  shake(heavy?7:4); SFX.heavy();
+  score+=dmg*2;
+  p.meter=Math.min(100,p.meter+dmg*0.55);
+  comboCnt++; comboT=70;
+  if(e.hp<=0){
+    e.hp=0; e.dying=true; e.state='down'; e.downT=0;
+    e.vx=p.facing*5; e.vz=6; e.z=0.1;
+    SFX.ko(); score+=e.score||100;
+    addFx('ko',e.x,e.y,e.z+60,{life:40});
+    dropFromEnemy(e);
+    endGrab(p);
+    return true;
+  }
+  return false;
+}
+function grabTick(p){
+  const e=p.grabbed;
+  if(!e || e.dying || e.state!=='grabbed'){ endGrab(p); return; }
+  p.grabT++;
+  if(e.grabImm>0) e.grabImm=0;
+
+  // 相手を目の前に固定
+  const lo = cam.lock ? cam.x+18 : 8, hi = cam.lock ? cam.x+W-18 : stage.len-8;
+  e.x = clamp(p.x + p.facing*30, lo, hi);
+  e.y = p.y; e.z = 0;
+  e.vx=0; e.vy=0; e.vz=0;
+  e.facing = -p.facing;
+
+  // 打撃モーション中
+  if(p.gAtk){
+    const a=p.gAtk;
+    if(p.gAtkT===a.sup){
+      const dead=grabDamage(p,e,Math.round(a.dmg*p.c.wmul), p.gCount>0);
+      if(dead) return;
+    }
+    p.gAtkT++;
+    if(p.gAtkT>=a.sup+a.act+a.rec){
+      p.gAtk=null; p.gCount++;
+      if(p.gCount>=GRABHITS.length){        // 2発で離れる（相手は吹っ飛ぶ）
+        e.state='down'; e.downT=0; e.grabImm=70;
+        e.vx=p.facing*7; e.vz=6.5; e.z=0.1;
+        if(e.isBoss) e.grabCool=GRAB.bossCool;
+        p.grabbed=null; p.grabT=0; p.gCount=0; p.grabCool=22; p.state='idle';
+      }
+    }
+    return;
+  }
+
+  let ax=0, ay=0;
+  if(held('left'))ax--; if(held('right'))ax++;
+  if(held('up'))ay--;   if(held('down'))ay++;
+
+  if(hit('atk')){
+    if(ax||ay) doThrow(p,e,ax,ay);
+    else { p.gAtk=GRABHITS[p.gCount]; p.gAtkT=0; }
+    return;
+  }
+  if(hit('jump')){ endGrab(p,true); return; }        // ジャンプボタンで離す
+  if(p.grabT > (e.isBoss?GRAB.holdBoss:GRAB.hold)) breakFree(p,e);
+}
+
+/* ── 投げる ── */
+function doThrow(p,e,ax,ay){
+  if(ax) p.facing=ax;                                 // 逆方向なら振り向いて投げる
+  e.state='thrown'; e.thrHit=new Set(); e.spinA=0;
+  e.grabImm=999; e.stunT=0;
+  e.z=Math.max(e.z,4);
+  if(ax){
+    e.vx=ax*9.6; e.vy=ay*1.2; e.vz=7.4;
+  } else {
+    e.vx=p.facing*2.6; e.vy=ay*4.4; e.vz=7.0;
+  }
+  e.facing = e.vx>=0 ? -1 : 1;
+  p.grabbed=null; p.gAtk=null; p.grabT=0; p.gCount=0; p.grabCool=22;
+  startAtk(p, A({pose:'throw', sup:4, act:2, rec:16, dmg:0, w:0}));
+  SFX.heavy(); shake(6);
+  addFx('ring',e.x,e.y,0,{life:16,c:'#fff'});
+}
+
+/* ── 投げられた敵：飛んでいる間は他の敵に当たる ── */
+function thrownTick(e){
+  e.x+=e.vx; e.y=clamp(e.y+e.vy,F_TOP,F_BOT);
+  e.z+=e.vz; e.vz-=GRAV*0.92;
+  e.spinA += (e.vx>=0?0.30:-0.30);
+  if(e.animT%3===0) addFx('dust',e.x,e.y,e.z);
+
+  for(const o of ents){
+    if(o===e || o.dying || o.state==='thrown' || o.state==='grabbed') continue;
+    if(e.thrHit.has(o.id)) continue;
+    if(Math.abs(o.x-e.x)<24+o.rad*o.size && Math.abs(o.y-e.y)<26 && Math.abs(o.z-e.z)<58){
+      e.thrHit.add(o.id);
+      doHit({facing:(e.vx>=0?1:-1), isPlayer:true}, o,
+        A({dmg:GRAB.crashDmg, kb:7, launch:6, down:true, stop:7, heavy:true, pose:'punch'}));
+      e.hp-=GRAB.selfCrash;
+      addDmg(e.x,e.y,e.z+40,GRAB.selfCrash,'#FFE27A');
+      e.vx*=0.55;
+    }
+  }
+  // 画面端で跳ね返る
+  const lo = cam.lock ? cam.x+20 : 14, hi = cam.lock ? cam.x+W-20 : stage.len-14;
+  if(e.x<lo || e.x>hi){ e.x=clamp(e.x,lo,hi); e.vx*=-0.4; }
+
+  if(e.z<=0){ e.z=0; landThrow(e); }
+}
+function landThrow(e){
+  const dmg=GRAB.throwDmg;
+  e.hp-=dmg; e.flash=8;
+  addDmg(e.x,e.y,e.z+50,dmg,'#FFE27A');
+  addFx('dust',e.x,e.y,0); addFx('ring',e.x,e.y,0,{life:18,c:'#FFD166'});
+  shake(8); SFX.heavy(); score+=dmg*2;
+  comboCnt++; comboT=70;
+  e.state='down'; e.downT=0; e.vz=3.2; e.z=0.1; e.vx*=0.3;
+  e.grabImm=90; e.spinA=0;
+  if(e.hp<=0){
+    e.hp=0; e.dying=true;
+    SFX.ko(); score+=e.score||100;
+    addFx('ko',e.x,e.y,e.z+60,{life:40});
+    dropFromEnemy(e);
+  }
+}
+
 function startSpecial(p){
   const s=SPECIALS[p.c.sp];
   p.meter-=s.cost; p.state='special'; p.sp=s; p.spT=0; p.hitSet=new Set(); p.spHit=0;
@@ -1005,6 +1201,7 @@ function killPlayer(){
   player.hp=player.maxhp; player.hpShow=player.maxhp;
   player.dying=false; player.state='idle'; player.downT=0; player.vx=0; player.vz=0;
   player.atk=null; player.sp=null; player.running=false;
+  player.grabbed=null; player.gAtk=null; player.grabT=0; player.gCount=0;
   player.inv=120; player.meter=Math.max(player.meter,30);
   player.x=clamp(cam.x+140, cam.x+40, cam.x+W-40);
   player.y=470; player.z=0; player.vz=0;
@@ -1071,7 +1268,12 @@ function updEnemy(e){
   e.animT++;
   if(e.flash>0)e.flash--;
   if(e.inv>0)e.inv--;
+  if(e.grabImm>0 && e.state!=='thrown')e.grabImm--;
+  if(e.grabCool>0)e.grabCool--;
   e.hpShow += (e.hp-e.hpShow)*0.15;
+
+  if(e.state==='thrown'){ thrownTick(e); return; }
+  if(e.state==='grabbed'){ return; }   // 位置はプレイヤー側が固定する
 
   // 炎上（火炎放射器）
   if(e.burnT>0 && !e.dying){
@@ -1149,6 +1351,9 @@ function separate(){
     for(let j=i+1;j<all.length;j++){
       const a=all[i],b=all[j];
       if(a.dying||b.dying||a.z>10||b.z>10) continue;
+      if(a.state==='grabbed'||b.state==='grabbed') continue;
+      if(a.state==='thrown'||b.state==='thrown') continue;
+      if(a.state==='grab'||b.state==='grab') continue;
       const dx=b.x-a.x, dy=b.y-a.y;
       const mx=(a.rad+b.rad)*0.95, my=13;
       if(Math.abs(dx)>=mx || Math.abs(dy)>=my) continue;
@@ -1308,6 +1513,10 @@ const POSES={
           e:{aF:[2.70,0.10], aB:[-1.20,0.30],lean:-0.30,crouch:-4, lF:[0.30,0.05],lB:[-0.40,0.20]} },
   rush:{  w:{aF:[-0.60,0.70],aB:[1.35,0.10],lean:0.10},
           e:{aF:[1.50,0.05], aB:[-0.70,0.50],lean:0.30, lF:[0.34,0.06],lB:[-0.36,0.10]} },
+  knee:{  w:{aF:[1.28,0.32],aB:[1.08,0.38],lean:0.06},
+          e:{aF:[1.48,0.34],aB:[1.28,0.42],lean:0.30, lF:[1.05,1.18],lB:[-0.16,0.08]} },
+  headbutt:{w:{aF:[1.12,0.48],aB:[0.92,0.52],lean:-0.36,crouch:4},
+          e:{aF:[1.52,0.28],aB:[1.34,0.34],lean:0.64, crouch:-2, lF:[0.42,0.08],lB:[-0.44,0.16]} },
   slash:{ w:{aF:[-1.45,0.55],aB:[-0.70,0.45],lean:-0.24},
           e:{aF:[1.45,0.08],  aB:[-0.55,0.35],lean:0.36, lF:[0.36,0.06],lB:[-0.38,0.10]} },
   slash2:{w:{aF:[1.50,0.35], aB:[0.55,0.30], lean:0.26},
@@ -1344,6 +1553,20 @@ function getPose(e){
   } else if(e.state==='hurt'){
     p.lean=-0.42; p.aF=[-1.15,0.40]; p.aB=[-1.45,0.45];
     p.lF=[0.30,0.12]; p.lB=[-0.42,0.18]; p.crouch=3;
+  } else if(e.state==='grab'){
+    // 相手の襟をつかんでいる
+    const w=Math.sin(t*0.17)*0.04;
+    p.aF=[1.34+w,0.30]; p.aB=[1.14+w,0.36]; p.lean=0.16;
+    p.lF=[0.26,0.06]; p.lB=[-0.30,0.10];
+  } else if(e.state==='grabbed'){
+    // つかまれてもがく
+    const w=Math.sin(t*0.55);
+    p.aF=[-1.20+w*0.55,0.52]; p.aB=[-1.42-w*0.55,0.52];
+    p.lF=[0.30+w*0.22,0.12]; p.lB=[-0.30-w*0.22,0.14];
+    p.lean=-0.22+w*0.08; p.crouch=2;
+  } else if(e.state==='thrown'){
+    p.aF=[-1.05,0.62]; p.aB=[-1.48,0.70];
+    p.lF=[0.72,0.42]; p.lB=[-0.62,0.52]; p.lean=-0.20;
   } else if(e.state==='flame'){
     const w=Math.sin(t*0.8)*0.05;
     p.aF=[1.34+w,0.16]; p.aB=[1.02+w,0.36]; p.lean=0.10;
@@ -1364,6 +1587,12 @@ function getPose(e){
   if(e.state==='attack' && e.atk){
     def=POSES[e.atk.pose];
     const a=e.atk, tt=e.atkT;
+    if(tt<a.sup) wnd = a.sup>1 ? clamp(tt/(a.sup*0.7),0,1) : 1;
+    else if(tt<a.sup+a.act) u=1;
+    else u=clamp(1-(tt-a.sup-a.act)/Math.max(1,a.rec*0.8),0,1);
+  } else if(e.state==='grab' && e.gAtk){
+    def=POSES[e.gAtk.pose];
+    const a=e.gAtk, tt=e.gAtkT;
     if(tt<a.sup) wnd = a.sup>1 ? clamp(tt/(a.sup*0.7),0,1) : 1;
     else if(tt<a.sup+a.act) u=1;
     else u=clamp(1-(tt-a.sup-a.act)/Math.max(1,a.rec*0.8),0,1);
@@ -1438,6 +1667,8 @@ function drawFig(e,opt){
     g.translate(0,-6*sc);
     g.rotate(-e.facing*r);
     g.translate(0,6*sc);
+  } else if(e.state==='thrown'){
+    g.translate(0,-46*sc); g.rotate(e.spinA||0); g.translate(0,46*sc);
   }
   g.scale(e.facing*sc*(p.xs||1), sc);
 
@@ -2004,6 +2235,25 @@ function drawHUD(){
     g.restore(); g.textAlign='left';
   }
 
+  // 組み技の操作ヒント
+  if(grabHintT>0){
+    grabHintT--;
+    if(p.state==='grab'){
+      g.save();
+      const px=clamp(p.x-cam.x, 150, W-150), py=p.y-p.z-152;
+      g.textAlign='center'; g.font='bold 13px system-ui,sans-serif';
+      g.lineWidth=4.5; g.strokeStyle='rgba(0,0,0,.85)';
+      const t1 = TOUCH.on ? '攻 で打撃（2回まで）' : 'J で打撃（2回まで）';
+      const t2 = TOUCH.on ? 'スティックを倒しながら 攻 でその方向へ投げる' : '方向キー＋J でその方向へ投げる';
+      const t3 = TOUCH.on ? '跳 で離す' : 'K で離す';
+      g.strokeText(t1,px,py);    g.fillStyle='#FFD166'; g.fillText(t1,px,py);
+      g.strokeText(t2,px,py+19); g.fillStyle='#EAF2F8'; g.fillText(t2,px,py+19);
+      g.font='12px system-ui,sans-serif';
+      g.strokeText(t3,px,py+37); g.fillStyle='#93A2B0'; g.fillText(t3,px,py+37);
+      g.restore(); g.textAlign='left';
+    }
+  }
+
   // コンボ
   if(comboCnt>2 && comboT>0){
     g.save();
@@ -2082,11 +2332,13 @@ function drawTitle(){
   if(TOUCH.on){
     g.fillText('左下をスワイプで移動　・　攻 ジャンプ 必殺 のボタンで攻撃', W/2, 424);
     g.fillText('スティックを大きく倒すと走る → 走りながら 攻 でダッシュ攻撃', W/2, 446);
-    g.fillText('跳 で飛んで空中に 攻 で飛び蹴り　・　横向き推奨', W/2, 468);
+    g.fillText('素手で敵に近づくと組みつく → 攻 で打撃、方向＋攻 で投げ', W/2, 468);
+    g.fillText('跳 で飛んで空中に 攻 で飛び蹴り　・　横向き推奨', W/2, 490);
   } else {
     g.fillText('移動 ←→↑↓ / WASD    攻撃 J    ジャンプ K    必殺技 L', W/2, 424);
     g.fillText('同じ方向を2回押しでダッシュ → 走りながら攻撃でダッシュ攻撃', W/2, 446);
-    g.fillText('ジャンプ中に攻撃で飛び蹴り　・　P 一時停止　・　M 消音', W/2, 468);
+    g.fillText('素手で敵に近づくと組みつく → J で打撃、方向キー＋J で投げ', W/2, 468);
+    g.fillText('ジャンプ中に攻撃で飛び蹴り　・　P 一時停止　・　M 消音', W/2, 490);
   }
   g.textAlign='left';
 }
