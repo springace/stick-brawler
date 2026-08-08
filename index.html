@@ -307,11 +307,29 @@ const SPECIALS={
     fx:(p,t)=>{ if(t>=8&&t<30&&t%3===0) addFx('spark',p.x+p.facing*16,p.y,p.z+40,{c:p.accent,s:0.7}); }}
 };
 
+/* ───────── 落ちているアイテム ───────── */
+const ITEMS={
+  meat:{kind:'heal', name:'焼き肉',   heal:0.42, score:250},
+  rice:{kind:'heal', name:'おにぎり', heal:0.20, score:140},
+  katana:{kind:'weapon'}, bomb:{kind:'weapon'}, flame:{kind:'weapon'}, poop:{kind:'weapon'}
+};
+const WEAPONS={
+  katana:{ name:'刀', ammo:20, unit:'斬', color:'#DCE6EE',
+    combo:[ A({pose:'slash',  sup:7, act:5, rec:15, dmg:27, off:48, w:62, dep:28, kb:5,  stop:5, slash:1}),
+            A({pose:'slash2', sup:9, act:6, rec:24, dmg:36, off:52, w:68, dep:30, kb:11,
+               launch:6, down:true, stop:8, heavy:true, slash:1}) ]},
+  bomb:{ name:'爆弾', ammo:5, unit:'発', color:'#FF8A5C',
+    thr:A({pose:'throw', sup:9, act:2, rec:26, dmg:0, w:0, wthrow:'bomb'})},
+  flame:{ name:'火炎放射器', ammo:210, unit:'', color:'#FF9A3D', beam:true},
+  poop:{ name:'うんこ', ammo:6, unit:'個', color:'#A5703C',
+    thr:A({pose:'throw', sup:8, act:2, rec:24, dmg:0, w:0, wthrow:'poop'})}
+};
+
 /* ───────── プレイヤーキャラクター ───────── */
 const CHARS=[
   { id:'power', name:'ゴウ', type:'パワー型', color:'#FF6B52', accent:'#FFCFC4',
     hp:240, spd:2.05, dspd:1.35, run:3.5, jump:11.3, size:1.16, armor:true,
-    bars:[5,2,3], deco:'band-thick',
+    bars:[5,2,3], deco:'band-thick', wmul:1.25, wrate:1.12,
     desc:'一撃が重く、多少殴られても のけぞらない。\nその代わり動きは遅く、隙が大きい。',
     combo:[
       A({pose:'punch', sup:8, act:5, rec:16, dmg:17, off:38, w:42, kb:4, stop:4}),
@@ -323,7 +341,7 @@ const CHARS=[
 
   { id:'speed', name:'ハヤテ', type:'スピード型', color:'#4FD6FF', accent:'#D6F4FF',
     hp:158, spd:3.30, dspd:2.10, run:5.3, jump:13.4, size:0.93, armor:false,
-    bars:[2,5,4], deco:'scarf',
+    bars:[2,5,4], deco:'scarf', wmul:0.85, wrate:0.80,
     desc:'とにかく速い。4段コンボと長い走りで翻弄する。\n一撃は軽く、打たれ弱い。',
     combo:[
       A({pose:'punch',  sup:4, act:3, rec:8,  dmg:7,  off:32, w:34, kb:1.6, stop:2}),
@@ -336,7 +354,7 @@ const CHARS=[
 
   { id:'tech', name:'ジン', type:'万能型', color:'#8CE99A', accent:'#E3FBE7',
     hp:190, spd:2.65, dspd:1.70, run:4.4, jump:12.2, size:1.00, armor:false,
-    bars:[4,4,5], deco:'band',
+    bars:[4,4,5], deco:'band', wmul:1.00, wrate:1.00,
     desc:'攻守どこにも穴がない。必殺の昇龍撃は\n無敵気味に打ち上げる切り返し技。',
     combo:[
       A({pose:'punch', sup:6, act:4, rec:12, dmg:11, off:35, w:38, kb:2.6, stop:3}),
@@ -402,19 +420,25 @@ const STAGES=[
       {x:540,  q:['thug','thug','thug','runner'], max:3},
       {x:1450, q:['runner','runner','thug','knifer','thug'], max:3},
       {x:2280, q:['brute','thug','thug','runner','knifer'], max:3}
-    ]},
+    ],
+    items:[{x:330,t:'katana'},{x:1180,t:'rice'},{x:1360,t:'bomb'},
+           {x:2060,t:'meat'},{x:2210,t:'poop'},{x:2690,t:'meat'}]},
   { no:2, name:'夕暮れの埠頭', sub:'THE DOCKS', theme:'port', len:3100, boss:'shinobi',
     gates:[
       {x:520,  q:['runner','runner','thug','thug','knifer'], max:4},
       {x:1400, q:['brute','thug','runner','knifer','thug'], max:4},
       {x:2400, q:['brute','brute','runner','runner','thug','knifer'], max:4}
-    ]},
+    ],
+    items:[{x:300,t:'bomb'},{x:1160,t:'meat'},{x:1310,t:'katana'},
+           {x:2160,t:'flame'},{x:2300,t:'rice'},{x:2880,t:'meat'}]},
   { no:3, name:'廃工場', sub:'DEAD FACTORY', theme:'factory', len:3200, boss:'shadow',
     gates:[
       {x:520,  q:['knifer','thug','runner','runner','brute'], max:4},
       {x:1450, q:['brute','brute','thug','thug','knifer','runner'], max:4},
       {x:2450, q:['brute','runner','runner','knifer','knifer','thug','thug'], max:4}
-    ]}
+    ],
+    items:[{x:320,t:'poop'},{x:1210,t:'meat'},{x:1370,t:'katana'},
+           {x:2170,t:'flame'},{x:2320,t:'meat'},{x:2900,t:'meat'}]}
 ];
 
 /* ══════════════════════════════════════════════════════════════
@@ -425,7 +449,7 @@ let sceneT=0;
 let selIdx=1;
 let stageIdx=0, stage=null, bg=null;
 let cam={x:0, lock:false, lockX:0, shake:0, shakeT:0};
-let player=null, ents=[], projs=[], fx=[], boss=null;
+let player=null, ents=[], projs=[], fx=[], items=[], boss=null;
 let lives=3, score=0, hitstop=0, comboCnt=0, comboT=0;
 let paused=false, flashT=0, bossWarnT=0, goArrowT=0;
 let idc=1;
@@ -436,7 +460,7 @@ function mkEnt(o){
     hp:10, maxhp:10, state:'idle', animT:0, atk:null, atkT:0, hitSet:null,
     hurtT:0, downT:0, inv:0, size:1, color:'#fff', accent:'#fff', rad:13,
     flash:0, fade:1, aiT:0, side:1, deco:'none', armor:false, dying:false,
-    hpShow:10, sp:null, spT:0, spHit:0
+    hpShow:10, sp:null, spT:0, spHit:0, stunT:0, burnT:0
   }, o);
 }
 
@@ -447,6 +471,7 @@ function newPlayer(c){
   });
   p.c=c; p.meter=0; p.comboIdx=0; p.queued=false; p.airUsed=false;
   p.tapT=0; p.tapDir=0; p.running=false;
+  p.weapon=null; p.wcombo=null; p.flameT=0;
   return p;
 }
 
@@ -463,13 +488,15 @@ function loadStage(i){
   stage.gates.forEach(gt=>{ gt.done=false; gt.active=false; });
   stage.bossDone=false; stage.bossSpawned=false;
   bg=buildBG(stage.theme, stage.len);
-  ents=[]; projs=[]; fx=[]; boss=null;
+  ents=[]; projs=[]; fx=[]; items=[]; boss=null;
   cam.x=0; cam.lock=false; cam.shake=0;
   player.x=120; player.y=450; player.z=0; player.vx=0; player.vy=0; player.vz=0;
   player.state='idle'; player.atk=null; player.sp=null; player.inv=90;
   player.dying=false; player.downT=0; player.hurtT=0; player.fade=1; player.flash=0;
   player.facing=1; player.running=false; player.comboIdx=0; player.airUsed=false;
   player.hp=player.maxhp; player.hpShow=player.maxhp;
+  player.weapon=null; player.wcombo=null;
+  (stage.items||[]).forEach(it=>spawnItem(it.t, it.x, rnd(F_TOP+46, F_BOT-30)));
   comboCnt=0; goArrowT=0;
 }
 
@@ -517,6 +544,97 @@ function addDmg(x,y,z,val,c){ fx.push({type:'dmg',x,y,z,t:0,life:38,val,c:c||'#f
 function shake(m){ cam.shake=Math.max(cam.shake,m); cam.shakeT=Math.max(cam.shakeT,8); }
 
 /* ══════════════════════════════════════════════════════════════
+   アイテム
+   ══════════════════════════════════════════════════════════════ */
+function spawnItem(type,x,y,o){
+  o=o||{};
+  items.push({type, x, y:clamp(y,F_TOP+12,F_BOT-8), z:o.z||0, vz:o.vz||0, vx:o.vx||0,
+    t:0, life:o.life||0, ammo:(o.ammo!=null?o.ammo:null)});
+}
+function itemColor(t){
+  if(WEAPONS[t]) return WEAPONS[t].color;
+  return t==='meat' ? '#FF9A6B' : '#EAF0F6';
+}
+function updItems(){
+  for(let i=items.length-1;i>=0;i--){
+    const it=items[i];
+    it.t++;
+    if(it.z>0||it.vz>0){
+      it.z+=it.vz; it.vz-=0.5; it.x+=it.vx; it.vx*=0.94;
+      if(it.z<=0){ it.z=0; it.vz=0; it.vx=0; addFx('dust',it.x,it.y,0); }
+    }
+    if(it.life && it.t>it.life){ items.splice(i,1); continue; }
+    const p=player;
+    if(p && !p.dying && p.state!=='down' && p.z<40 && it.t>10 &&
+       Math.abs(p.x-it.x)<32 && Math.abs(p.y-it.y)<27){
+      takeItem(it); items.splice(i,1);
+    }
+  }
+}
+function takeItem(it){
+  const d=ITEMS[it.type];
+  addFx('ring',it.x,it.y,0,{life:18,c:itemColor(it.type)});
+  if(d && d.kind==='heal'){
+    const before=player.hp;
+    player.hp=Math.min(player.maxhp, player.hp+Math.round(player.maxhp*d.heal));
+    score+=d.score; SFX.pick();
+    addFx('get',it.x,it.y,44,{c:'#6BE39A',txt:'+'+(player.hp-before)});
+  } else if(WEAPONS[it.type]){
+    equipWeapon(player, it.type, it.ammo);
+    SFX.ok();
+    addFx('get',it.x,it.y,44,{c:WEAPONS[it.type].color,txt:WEAPONS[it.type].name});
+  }
+}
+function equipWeapon(p,type,ammo){
+  const w=WEAPONS[type];
+  p.weapon={type, ammo:(ammo!=null?ammo:w.ammo)};
+  // 武器の威力・振りの速さはキャラの性能に合わせて補正する
+  p.wcombo = w.combo ? w.combo.map(a=>Object.assign({},a,{
+      dmg:Math.round(a.dmg*p.c.wmul),
+      sup:Math.max(3,Math.round(a.sup*p.c.wrate)),
+      rec:Math.max(7,Math.round(a.rec*p.c.wrate))})) : null;
+  p.comboIdx=0;
+}
+function useAmmo(p,n){
+  if(!p.weapon) return;
+  p.weapon.ammo-=n;
+  if(p.weapon.ammo<=0){
+    addFx('get',p.x,p.y,66,{c:'#FF7A6B',txt:'こわれた'});
+    SFX.whiff();
+    p.weapon=null; p.wcombo=null; p.comboIdx=0;
+    if(p.state==='flame') p.state='idle';
+  }
+}
+function dropWeapon(p){
+  if(!p.weapon) return;
+  spawnItem(p.weapon.type, p.x, p.y, {z:8, vz:4.6, vx:-p.facing*1.6, ammo:p.weapon.ammo, life:1200});
+  p.weapon=null; p.wcombo=null;
+  if(p.state==='flame') p.state='idle';
+}
+function comboOf(p){ return p.wcombo || p.c.combo; }
+function dropFromEnemy(e){
+  if(e.isBoss || Math.random()>0.20) return;
+  const low = player.hp/player.maxhp < 0.45;
+  const pool = low ? ['meat','meat','meat','rice','rice','bomb','poop']
+                   : ['rice','meat','bomb','poop','katana','flame','rice'];
+  spawnItem(pick(pool), e.x, e.y, {z:10, vz:5, life:1000});
+}
+// 継続ダメージ（炎上・臭気）用。のけぞらせずに削る
+function tickDamage(e,dmg,col){
+  if(e.dying) return;
+  e.hp-=dmg; e.flash=3;
+  addDmg(e.x,e.y,e.z+52,dmg,col||'#fff');
+  score+=dmg;
+  if(e.hp<=0){
+    e.hp=0; e.dying=true; e.state='down'; e.downT=0;
+    e.vx=0; e.vz=5; e.z=Math.max(e.z,0.1); e.stunT=0; e.burnT=0;
+    SFX.ko(); score+=e.score||100;
+    addFx('ko',e.x,e.y,e.z+60,{life:40});
+    dropFromEnemy(e);
+  }
+}
+
+/* ══════════════════════════════════════════════════════════════
    ヒット処理
    ══════════════════════════════════════════════════════════════ */
 function overlap(a,atk,t){
@@ -560,12 +678,15 @@ function doHit(a,t,atk){
   if(t.hp<=0){
     t.hp=0; t.dying=true; t.state='down'; t.downT=0;
     t.vx=dir*Math.max(5,atk.kb); t.vz=Math.max(6,atk.launch||6); t.z=Math.max(t.z,0.1);
+    t.stunT=0; t.burnT=0;
     SFX.ko();
-    if(!t.isPlayer){ score+=t.score||100; addFx('ko',t.x,t.y,t.z+60,{life:40}); }
+    if(t.isPlayer) dropWeapon(t);
+    else { score+=t.score||100; addFx('ko',t.x,t.y,t.z+60,{life:40}); dropFromEnemy(t); }
     return;
   }
   if(knocked){
     t.state='down'; t.downT=0; t.atk=null; t.sp=null;
+    if(t.isPlayer) dropWeapon(t);   // 転ばされると武器を手放す
     t.vx=dir*Math.max(4,atk.kb); t.vz=Math.max(5,atk.launch||5.5); t.z=Math.max(t.z,0.1);
   } else if(!armored){
     t.state='hurt'; t.hurtT=atk.heavy?18:12; t.atk=null; t.sp=null;
@@ -580,6 +701,7 @@ function attackTick(a){
   const total=atk.sup+atk.act+atk.rec;
 
   if(a.atkT===atk.sup){
+    if(atk.wthrow) throwWeapon(a,atk.wthrow);
     if(atk.proj) fireProj(a,atk);
     if(atk.shock) fireShock(a);
     if(atk.summon) doSummon(a);
@@ -601,7 +723,50 @@ function attackTick(a){
 
 function startAtk(a,atk){
   a.state='attack'; a.atk=atk; a.atkT=0; a.hitSet=new Set();
-  if(a.isPlayer){ a.queued=false; }
+  if(a.isPlayer){ a.queued=false; if(atk.slash) useAmmo(a,1); }
+}
+
+/* ── 武器を投げる（爆弾・うんこ） ── */
+function throwWeapon(a,kind){
+  SFX.proj();
+  projs.push({x:a.x+a.facing*24, y:a.y, z:a.z+52, vx:a.facing*6.6, vy:0, vz:5.4,
+    grav:true, from:'p', type:kind, dmg:0, t:0, life:240, w:16, dep:24, rot:0});
+  useAmmo(a,1);
+}
+/* ── 着弾 ── */
+function blowUp(q){
+  if(q.type==='bomb'){
+    SFX.heavy(); shake(12); flashT=6;
+    addFx('boom',q.x,q.y,Math.max(q.z,8),{life:30});
+    for(let i=0;i<14;i++){
+      addFx('fire', q.x+rnd(-62,62), q.y+rnd(-26,26), Math.max(q.z,6)+rnd(0,76),
+        {life:rint(12,26), s:rnd(0.7,1.5)});
+    }
+    const atk=A({dmg:46,off:0,w:0,dep:0,kb:12,launch:8,down:true,stop:9,heavy:true,pose:'throw'});
+    const src={x:q.x,y:q.y,z:0,facing:1,isPlayer:true};
+    for(const e of ents){
+      if(e.dying) continue;
+      if(Math.abs(e.x-q.x)<88 && Math.abs(e.y-q.y)<54){
+        src.facing = e.x<q.x ? -1 : 1;
+        doHit(src,e,atk);
+      }
+    }
+  } else {
+    SFX.whiff(); shake(3);
+    addFx('splat',q.x,q.y,0,{life:26});
+    // 臭気の雲：入った敵を悶絶させる
+    projs.push({x:q.x, y:q.y, z:0, vx:0, vy:0, vz:0, from:'p', type:'cloud',
+      t:0, life:160, w:74, dep:42, dmg:0});
+    for(const e of ents){
+      if(e.dying) continue;
+      if(Math.abs(e.x-q.x)<52 && Math.abs(e.y-q.y)<34) stinkHit(e);
+    }
+  }
+}
+function stinkHit(e){
+  e.stunT=Math.max(e.stunT, e.isBoss?46:110);
+  e.atk=null; e.sp=null;
+  if(e.state==='attack') e.state='idle';
 }
 
 /* ── 飛び道具 ── */
@@ -635,9 +800,40 @@ function doSummon(a){
 function updProjs(){
   for(let i=projs.length-1;i>=0;i--){
     const q=projs[i];
-    q.x+=q.vx; q.y+=q.vy; q.z+=q.vz; q.t++; q.rot+=0.42;
+    q.t++;
+
+    // 臭気の雲：その場に留まり、入った敵を悶絶させ続ける
+    if(q.type==='cloud'){
+      if(q.t%12===0){
+        for(const e of ents){
+          if(e.dying) continue;
+          if(Math.abs(e.x-q.x)<q.w && Math.abs(e.y-q.y)<q.dep && e.z<40){
+            stinkHit(e);
+            if(q.t%36===0) tickDamage(e,1,'#A9D66B');
+          }
+        }
+      }
+      if(q.t>q.life) projs.splice(i,1);
+      continue;
+    }
+
+    q.x+=q.vx; q.y+=q.vy; q.rot+=0.42;
+    if(q.grav){
+      q.vz-=0.42; q.z+=q.vz;
+      if(q.t%3===0) addFx('dust',q.x,q.y,q.z);
+      if(q.z<=0){ q.z=0; blowUp(q); projs.splice(i,1); continue; }
+    } else q.z+=q.vz;
+
     if(q.type==='shock' && q.t%4===0) addFx('dust',q.x,q.y,0);
     let hitSomething=false;
+    if(q.from==='p'){
+      for(const e of ents){
+        if(e.dying) continue;
+        if(Math.abs(e.x-q.x)<q.w+e.rad && Math.abs(e.y-q.y)<q.dep && Math.abs((e.z+42)-q.z)<50){
+          blowUp(q); hitSomething=true; break;
+        }
+      }
+    }
     if(q.from==='e'){
       const t=player;
       if(t.inv<=0 && t.state!=='down' && !t.dying){
@@ -673,15 +869,16 @@ function updPlayer(p){
     if(p.hurtT<=0) p.state='idle';
     physZ(p); clampPos(p); return;
   }
+  if(p.state==='flame'){ flameTick(p); return; }
   if(p.state==='special'){ specialTick(p); return; }
   if(p.state==='attack'){
     // 攻撃中：先行入力
     if(hit('atk') && p.atk && p.atkT>2) p.queued=true;
     const atk=p.atk;
     if(atk && p.queued && p.atkT>=atk.sup+atk.act && p.z<=0){
-      const nxt=p.comboIdx+1;
-      if(atk===c.combo[p.comboIdx] && nxt<c.combo.length){
-        p.comboIdx=nxt; startAtk(p,c.combo[nxt]); p.queued=false;
+      const cb=comboOf(p), nxt=p.comboIdx+1;
+      if(atk===cb[p.comboIdx] && nxt<cb.length){
+        p.comboIdx=nxt; startAtk(p,cb[nxt]); p.queued=false;
       }
     }
     if(p.z<=0 && hit('sp') && p.meter>=SPECIALS[c.sp].cost && p.atk && p.atkT>=p.atk.sup){ startSpecial(p); return; }
@@ -732,12 +929,46 @@ function updPlayer(p){
   }
 
   if(hit('sp') && p.meter>=SPECIALS[c.sp].cost && grounded){ startSpecial(p); return; }
-  if(hit('atk')){
+  const w = p.weapon && WEAPONS[p.weapon.type];
+  // 火炎放射器は「押している間ずっと」。のけぞらされた後も押しっぱなしで再開できる
+  if(grounded && w && w.beam && held('atk')){
+    p.state='flame'; p.flameT=0; p.running=false;
+  } else if(hit('atk')){
     if(!grounded && !p.airUsed){ p.airUsed=true; startAtk(p,c.air); p.wasAir=true; }
     else if(grounded && p.running){ p.running=false; startAtk(p,c.dash); p.wasAir=false; }
-    else if(grounded){ p.comboIdx=0; startAtk(p,c.combo[0]); p.wasAir=false; }
+    else if(grounded && w && w.thr){ p.comboIdx=0; startAtk(p,w.thr); p.wasAir=false; }
+    else if(grounded){ p.comboIdx=0; startAtk(p,comboOf(p)[0]); p.wasAir=false; }
   }
 
+  physZ(p); clampPos(p);
+}
+
+/* ── 火炎放射器：攻撃ボタンを押している間ずっと吹く ── */
+function flameTick(p){
+  const w = p.weapon && WEAPONS[p.weapon.type];
+  // 押しっぱなしで継続。ただし単押しでも最低限は吹く（押した手応えを出すため）
+  if(!w || !w.beam || p.z>0 || (!held('atk') && p.flameT>12)){ p.state='idle'; return; }
+  p.flameT++;
+  let ax=0, ay=0;
+  if(held('left'))ax--; if(held('right'))ax++;
+  if(held('up'))ay--;   if(held('down'))ay++;
+  if(ax) p.facing=ax;
+  p.x += ax*p.c.spd*0.40;          // 吹きながらはゆっくりしか動けない
+  p.y += ay*p.c.dspd*0.50;
+  useAmmo(p,1);
+  if(!p.weapon) return;
+  for(let i=0;i<2;i++){
+    const d=rnd(26,126);
+    addFx('fire', p.x+p.facing*d, p.y+rnd(-13,13), 40+rnd(-12,16)+d*0.05,
+      {life:rint(11,19), s:0.55+d/140});
+  }
+  if(p.flameT%5===0){
+    const atk=A({dmg:6, off:76, w:112, dep:34, kb:0.7, stop:1, pose:'throw'});
+    for(const e of ents){
+      if(e.dying) continue;
+      if(overlap(p,atk,e)){ doHit(p,e,atk); e.burnT=Math.max(e.burnT,130); }
+    }
+  }
   physZ(p); clampPos(p);
 }
 
@@ -842,7 +1073,24 @@ function updEnemy(e){
   if(e.inv>0)e.inv--;
   e.hpShow += (e.hp-e.hpShow)*0.15;
 
+  // 炎上（火炎放射器）
+  if(e.burnT>0 && !e.dying){
+    e.burnT--;
+    if(e.animT%4===0) addFx('fire', e.x+rnd(-9,9), e.y, e.z+rnd(18,62), {life:13, s:0.62});
+    if(e.burnT%15===0) tickDamage(e,2,'#FFB020');
+    if(e.dying){ downTick(e); clampPos(e); return; }
+  }
+
   if(e.state==='down'){ downTick(e); clampPos(e); return; }
+
+  // 悶絶（うんこ）：しばらく何もできない
+  if(e.stunT>0 && !e.dying){
+    e.stunT--; e.state='stun';
+    e.x += Math.sin(e.animT*0.42)*0.5;
+    if(e.animT%16===0) addFx('stink', e.x+rnd(-10,10), e.y, e.z+rnd(48,74), {life:26});
+    physZ(e); clampPos(e); return;
+  }
+
   if(e.state==='hurt'){
     e.hurtT--; e.x+=e.vx; e.vx*=0.85;
     if(e.hurtT<=0) e.state='idle';
@@ -1060,6 +1308,10 @@ const POSES={
           e:{aF:[2.70,0.10], aB:[-1.20,0.30],lean:-0.30,crouch:-4, lF:[0.30,0.05],lB:[-0.40,0.20]} },
   rush:{  w:{aF:[-0.60,0.70],aB:[1.35,0.10],lean:0.10},
           e:{aF:[1.50,0.05], aB:[-0.70,0.50],lean:0.30, lF:[0.34,0.06],lB:[-0.36,0.10]} },
+  slash:{ w:{aF:[-1.45,0.55],aB:[-0.70,0.45],lean:-0.24},
+          e:{aF:[1.45,0.08],  aB:[-0.55,0.35],lean:0.36, lF:[0.36,0.06],lB:[-0.38,0.10]} },
+  slash2:{w:{aF:[1.50,0.35], aB:[0.55,0.30], lean:0.26},
+          e:{aF:[-1.05,0.20],aB:[-1.45,0.30],lean:-0.34, lF:[0.32,0.06],lB:[-0.34,0.12]} },
   throw:{ w:{aF:[-1.60,0.60],aB:[0.40,0.30],lean:-0.22},
           e:{aF:[1.45,0.10], aB:[-0.60,0.30],lean:0.34, lF:[0.34,0.05],lB:[-0.34,0.10]} },
   spin:{  w:{aF:[1.57,0.0],aB:[-1.57,0.0]},
@@ -1092,6 +1344,16 @@ function getPose(e){
   } else if(e.state==='hurt'){
     p.lean=-0.42; p.aF=[-1.15,0.40]; p.aB=[-1.45,0.45];
     p.lF=[0.30,0.12]; p.lB=[-0.42,0.18]; p.crouch=3;
+  } else if(e.state==='flame'){
+    const w=Math.sin(t*0.8)*0.05;
+    p.aF=[1.34+w,0.16]; p.aB=[1.02+w,0.36]; p.lean=0.10;
+    p.lF=[0.30,0.06]; p.lB=[-0.34,0.10];
+  } else if(e.state==='stun'){
+    // 鼻をつまんで悶絶する
+    const w=Math.sin(t*0.5);
+    p.lean=-0.18+w*0.14; p.crouch=5;
+    p.aF=[-1.55+w*0.25,0.62]; p.aB=[-1.75-w*0.25,0.58];
+    p.lF=[0.26+w*0.12,0.10]; p.lB=[-0.30+w*0.12,0.12];
   } else if(e.state==='down'){
     // 大の字にのびる
     p.lean=-0.30; p.aF=[-1.30,0.25]; p.aB=[-1.75,0.30];
@@ -1221,6 +1483,7 @@ function drawFig(e,opt){
   // 装飾
   const ac=opt.accent||e.accent||'#fff';
   drawDeco(e,p,{hdX,hdY,shX,shY,hipY,ac,col,handF,handB,bodyW});
+  if(e.weapon) drawHeldWeapon(e,{handF,shX,shY});
 
   g.restore();
 
@@ -1233,6 +1496,47 @@ function drawFig(e,opt){
     g.fillStyle=e.color; g.fillRect(bx,by,bw*clamp(e.hp/e.maxhp,0,1),3);
     g.globalAlpha=1;
   }
+}
+
+/* ── うんこ（共通パーツ） ── */
+function drawPoop(x,y,s){
+  g.fillStyle='#7A4E22';
+  g.beginPath(); g.ellipse(x,y,s*1.15,s*0.55,0,0,Math.PI*2); g.fill();
+  g.fillStyle='#8B5A2B';
+  g.beginPath(); g.ellipse(x,y-s*0.62,s*0.86,s*0.48,0,0,Math.PI*2); g.fill();
+  g.beginPath(); g.ellipse(x,y-s*1.16,s*0.56,s*0.38,0,0,Math.PI*2); g.fill();
+  g.beginPath(); g.moveTo(x-s*0.16,y-s*1.44); g.lineTo(x+s*0.16,y-s*1.44);
+  g.lineTo(x,y-s*1.95); g.closePath(); g.fill();
+}
+
+/* ── 手に持っている武器 ── */
+function drawHeldWeapon(e,o){
+  const w=e.weapon; if(!w) return;
+  const hx=o.handF[0], hy=o.handF[1];
+  g.save();
+  if(w.type==='katana'){
+    const ang=Math.atan2(hy-o.shY, hx-o.shX);
+    g.strokeStyle='#F0F6FA'; g.lineWidth=3.4; g.lineCap='round';
+    g.beginPath(); g.moveTo(hx,hy);
+    g.lineTo(hx+Math.cos(ang)*42, hy+Math.sin(ang)*42); g.stroke();
+    g.strokeStyle='#D8A93F'; g.lineWidth=3;
+    g.beginPath();
+    g.moveTo(hx-Math.sin(ang)*5.5, hy+Math.cos(ang)*5.5);
+    g.lineTo(hx+Math.sin(ang)*5.5, hy-Math.cos(ang)*5.5); g.stroke();
+  } else if(w.type==='bomb'){
+    g.fillStyle='#242A33'; g.beginPath(); g.arc(hx,hy,6.4,0,Math.PI*2); g.fill();
+    g.strokeStyle='#FFB020'; g.lineWidth=1.8;
+    g.beginPath(); g.moveTo(hx+2,hy-5); g.lineTo(hx+7,hy-12); g.stroke();
+  } else if(w.type==='flame'){
+    g.fillStyle='#6B4026'; g.fillRect(-16,-72,11,28);          // 背中のタンク
+    g.strokeStyle='#8A5A32'; g.lineWidth=2;
+    g.beginPath(); g.moveTo(-6,-58); g.lineTo(hx-8,hy-4); g.stroke();
+    g.strokeStyle='#C2703A'; g.lineWidth=5; g.lineCap='round';
+    g.beginPath(); g.moveTo(hx-4,hy); g.lineTo(hx+20,hy-3); g.stroke();
+  } else if(w.type==='poop'){
+    drawPoop(hx+2,hy+3,5);
+  }
+  g.restore();
 }
 
 function drawDeco(e,p,o){
@@ -1416,6 +1720,67 @@ function drawNear(t,x,y,th){
 }
 
 /* ══════════════════════════════════════════════════════════════
+   アイテムの描画
+   ══════════════════════════════════════════════════════════════ */
+function drawItemIcon(type){
+  // 足元 (0,0) を地面として、上向きに描く
+  switch(type){
+    case 'meat':
+      g.fillStyle='#C6703A';
+      g.beginPath(); g.ellipse(0,-9,10,7.5,0.2,0,Math.PI*2); g.fill();
+      g.fillStyle='#E08A4C';
+      g.beginPath(); g.ellipse(-1.5,-10.5,6.5,4.6,0.2,0,Math.PI*2); g.fill();
+      g.strokeStyle='#F2F6F8'; g.lineWidth=3; g.lineCap='round';
+      g.beginPath(); g.moveTo(6,-4); g.lineTo(12,0.5); g.stroke();
+      break;
+    case 'rice':
+      g.fillStyle='#F4F7FA';
+      g.beginPath(); g.moveTo(0,-19); g.lineTo(9.5,-1.5); g.lineTo(-9.5,-1.5); g.closePath(); g.fill();
+      g.fillStyle='#2B3440'; g.fillRect(-5,-8,10,6.5);
+      break;
+    case 'katana':
+      g.strokeStyle='#F0F6FA'; g.lineWidth=3; g.lineCap='round';
+      g.beginPath(); g.moveTo(-13,-3); g.lineTo(12,-9); g.stroke();
+      g.strokeStyle='#D8A93F'; g.lineWidth=3;
+      g.beginPath(); g.moveTo(-11,-8); g.lineTo(-9,0); g.stroke();
+      g.strokeStyle='#4A5462'; g.lineWidth=3.4;
+      g.beginPath(); g.moveTo(-13,-2); g.lineTo(-18,-1); g.stroke();
+      break;
+    case 'bomb':
+      g.fillStyle='#242A33'; g.beginPath(); g.arc(0,-9,9,0,Math.PI*2); g.fill();
+      g.strokeStyle='#8A97A5'; g.lineWidth=2; g.beginPath(); g.arc(0,-9,9,0,Math.PI*2); g.stroke();
+      g.strokeStyle='#B98B3C'; g.lineWidth=2.2;
+      g.beginPath(); g.moveTo(4,-16); g.lineTo(9,-23); g.stroke();
+      g.fillStyle='#FFD166'; g.beginPath(); g.arc(10,-24,2.6,0,Math.PI*2); g.fill();
+      break;
+    case 'flame':
+      g.fillStyle='#6B4026'; g.fillRect(-9,-20,11,19);
+      g.strokeStyle='#8A5A32'; g.lineWidth=2; g.strokeRect(-9,-20,11,19);
+      g.strokeStyle='#C2703A'; g.lineWidth=4; g.lineCap='round';
+      g.beginPath(); g.moveTo(2,-14); g.lineTo(15,-17); g.stroke();
+      g.fillStyle='#FF9A3D'; g.beginPath(); g.arc(17,-17,3,0,Math.PI*2); g.fill();
+      break;
+    case 'poop': drawPoop(0,-2,6.5); break;
+  }
+}
+function drawItems(){
+  for(const it of items){
+    const sx=it.x-cam.x;
+    if(sx<-50||sx>W+50) continue;
+    if(it.life && it.t>it.life-140 && Math.floor(it.t/6)%2===0) continue;  // 消える前に点滅
+    const sc=scaleOf(it.y), bob=Math.sin(it.t*0.075)*3;
+    g.save(); g.globalAlpha=0.30; g.fillStyle='#000';
+    g.beginPath(); g.ellipse(sx,it.y+2,11*sc,4*sc,0,0,Math.PI*2); g.fill(); g.restore();
+    g.save(); g.globalAlpha=0.20+Math.sin(it.t*0.1)*0.10;
+    g.strokeStyle=itemColor(it.type); g.lineWidth=2;
+    g.beginPath(); g.ellipse(sx,it.y+1,15*sc,5.5*sc,0,0,Math.PI*2); g.stroke(); g.restore();
+    g.save(); g.translate(sx, it.y-it.z-bob); g.scale(sc,sc);
+    drawItemIcon(it.type);
+    g.restore();
+  }
+}
+
+/* ══════════════════════════════════════════════════════════════
    エフェクト描画
    ══════════════════════════════════════════════════════════════ */
 function updFx(){
@@ -1453,6 +1818,40 @@ function drawFx(){
       g.font='bold 26px system-ui,sans-serif'; g.textAlign='center';
       g.lineWidth=5; g.strokeStyle='rgba(0,0,0,.8)';
       g.strokeText('K.O.', sx, sy-k*26); g.fillStyle='#FFD166'; g.fillText('K.O.', sx, sy-k*26);
+    } else if(f.type==='get'){
+      g.globalAlpha=clamp(1-k*1.25,0,1);
+      g.font='bold 16px system-ui,sans-serif'; g.textAlign='center';
+      g.lineWidth=4.5; g.strokeStyle='rgba(0,0,0,.8)';
+      g.strokeText(f.txt,sx,sy-k*32); g.fillStyle=f.c||'#fff'; g.fillText(f.txt,sx,sy-k*32);
+    } else if(f.type==='boom'){
+      const r=(0.18+k)*92;
+      g.globalAlpha=(1-k)*0.85; g.fillStyle='#FFD166';
+      g.beginPath(); g.ellipse(sx,sy,r,r*0.64,0,0,Math.PI*2); g.fill();
+      g.globalAlpha=(1-k)*0.75; g.fillStyle='#FF7A3D';
+      g.beginPath(); g.ellipse(sx,sy,r*0.64,r*0.42,0,0,Math.PI*2); g.fill();
+      g.globalAlpha=(1-k)*0.9; g.strokeStyle='#FFF3C4'; g.lineWidth=3;
+      g.beginPath(); g.ellipse(sx,sy,r*1.06,r*0.68,0,0,Math.PI*2); g.stroke();
+    } else if(f.type==='fire'){
+      const s=(f.s||1);
+      g.globalAlpha=(1-k)*0.95;
+      g.fillStyle = k<0.32 ? '#FFF1A8' : (k<0.66 ? '#FFA22B' : '#E2453A');
+      const r=(9.5-k*5.5)*s;
+      g.beginPath(); g.ellipse(sx, sy-k*12, r*0.78, r, 0,0,Math.PI*2); g.fill();
+    } else if(f.type==='stink'){
+      g.globalAlpha=(1-k)*0.8; g.strokeStyle='#A9D66B'; g.lineWidth=2; g.lineCap='round';
+      for(let i=0;i<3;i++){
+        const yy=sy-k*20-i*7;
+        g.beginPath(); g.moveTo(sx-9+i*2,yy);
+        g.quadraticCurveTo(sx,yy-6,sx+9-i*2,yy); g.stroke();
+      }
+    } else if(f.type==='splat'){
+      g.globalAlpha=(1-k)*0.9; g.fillStyle='#7A4E22';
+      for(let i=0;i<8;i++){
+        const a=i*0.82, r=(7+k*44)*(0.55+((i*37)%10)/12);
+        g.beginPath();
+        g.ellipse(sx+Math.cos(a)*r, f.y+Math.sin(a)*r*0.42, 4.2-k*3, 2.6-k*1.9, 0,0,Math.PI*2);
+        g.fill();
+      }
     } else if(f.type==='after'){
       g.globalAlpha=(1-k)*0.35;
       drawFig({x:f.x,y:f.y,z:f.z,facing:f.f,color:f.c,accent:f.c,size:player.size,
@@ -1483,6 +1882,24 @@ function drawProjs(){
       g.beginPath(); g.ellipse(sx,sy,12,26,0, -Math.PI/2, Math.PI/2, q.vx<0); g.stroke();
       g.globalAlpha=0.4; g.lineWidth=8;
       g.beginPath(); g.ellipse(sx-Math.sign(q.vx)*6,sy,10,22,0, -Math.PI/2, Math.PI/2, q.vx<0); g.stroke();
+    } else if(q.type==='cloud'){
+      const k=q.t/q.life;
+      g.globalAlpha=Math.max(0,0.34-k*0.27)+Math.sin(q.t*0.11)*0.035;
+      g.fillStyle='#8FBF5F';
+      for(let i=0;i<5;i++){
+        const a=i*1.3+q.t*0.018;
+        g.beginPath();
+        g.ellipse(sx+Math.cos(a)*30, q.y-16+Math.sin(a)*12, 36, 21, 0,0,Math.PI*2); g.fill();
+      }
+    } else if(q.type==='bomb'){
+      g.translate(sx,sy); g.rotate(q.t*0.17*(q.vx<0?-1:1));
+      g.fillStyle='#242A33'; g.beginPath(); g.arc(0,0,8,0,Math.PI*2); g.fill();
+      g.strokeStyle='#8A97A5'; g.lineWidth=2; g.beginPath(); g.arc(0,0,8,0,Math.PI*2); g.stroke();
+      g.strokeStyle='#B98B3C'; g.lineWidth=2; g.beginPath(); g.moveTo(3,-7); g.lineTo(8,-14); g.stroke();
+      g.fillStyle=(q.t%6<3)?'#FFF1A8':'#FF7A3D'; g.beginPath(); g.arc(9,-15,2.8,0,Math.PI*2); g.fill();
+    } else if(q.type==='poop'){
+      g.translate(sx,sy); g.rotate(q.t*0.19*(q.vx<0?-1:1));
+      drawPoop(0,4,5.4);
     } else {
       g.translate(sx,sy); g.rotate(q.vx<0?Math.PI:0);
       g.strokeStyle='#E6F0F6'; g.lineWidth=2.6;
@@ -1554,6 +1971,24 @@ function drawHUD(){
   g.fillText('STAGE '+stage.no+'  '+stage.name, W-16, 50);
   g.textAlign='left';
   g.restore();
+
+  // 手持ちの武器
+  if(p.weapon){
+    const w=WEAPONS[p.weapon.type];
+    g.save();
+    g.fillStyle='rgba(8,11,16,.66)'; g.fillRect(12,80,176,36);
+    g.strokeStyle='rgba(255,255,255,.14)'; g.lineWidth=1; g.strokeRect(12.5,80.5,175,35);
+    g.save(); g.translate(34,106); g.scale(0.9,0.9); drawItemIcon(p.weapon.type); g.restore();
+    g.font='bold 13px system-ui,sans-serif'; g.fillStyle=w.color;
+    g.fillText(w.name, 54, 96);
+    const rate=clamp(p.weapon.ammo/w.ammo,0,1);
+    const txt = w.beam ? Math.ceil(rate*100)+'%' : p.weapon.ammo+w.unit;
+    g.font='bold 12px system-ui,sans-serif'; g.fillStyle='#fff';
+    g.fillText(txt, 152-g.measureText(txt).width, 96);
+    g.fillStyle='rgba(0,0,0,.5)'; g.fillRect(54,102,120,6);
+    g.fillStyle=rate<0.26?'#FF6B52':w.color; g.fillRect(54,102,120*rate,6);
+    g.restore();
+  }
 
   // ボスHP
   if(boss && !boss.dying && !boss.entering){
@@ -1794,6 +2229,7 @@ function update(){
   for(const e of ents) if(e!==player) updEnemy(e);
   separate();
   updProjs();
+  updItems();
   updFx();
   updStage();
   updCamera();
@@ -1830,6 +2266,7 @@ function render(){
   g.save(); g.translate(shx,shy);
 
   drawBG();
+  drawItems();
 
   // 奥行きソート
   const all=ents.slice();
